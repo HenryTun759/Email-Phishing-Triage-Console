@@ -4,7 +4,7 @@ The engine calculates `min(100, sum(points for unique matched rules))`. Each rul
 
 | Rule | Points | Interpretation |
 | --- | ---: | --- |
-| LINK_MISMATCH | 25 | An anchor displays an HTTP(S) URL with a different destination hostname |
+| LINK_MISMATCH | 25 | An anchor displays an HTTP(S) URL with a different destination hostname, or a bare domain unrelated to the destination |
 | ATTACHMENT_RISK | 25 | Filename ends with a configured active/executable extension |
 | AUTH_DMARC | 20 | Header reports DMARC fail, softfail or permerror |
 | REPLY_TO | 15 | Any Reply-To domain differs from the exact sender domain |

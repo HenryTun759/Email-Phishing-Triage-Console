@@ -147,5 +147,21 @@ class AnalyzerTests(unittest.TestCase):
                 self.assertTrue({'DOUBLE_EXTENSION', 'ATTACHMENT_RISK'}.issubset(self.rules(analyze(raw))))
 
 
+    def test_bare_domain_link_text(self):
+        link = '<a href="https://evil.example/x">{}</a>'
+        for label in ('www.bank.example', 'bank.com', 'bank.com/login'):
+            with self.subTest(label=label):
+                self.assertIn('LINK_MISMATCH', self.rules(self.html(link.format(label))))
+        for label in ('report.pdf', 'Read more', 'www.evil.example', 'www.mail.evil.example'):
+            with self.subTest(label=label):
+                self.assertNotIn('LINK_MISMATCH', self.rules(self.html(link.format(label))))
+
+    def test_more_active_attachment_types(self):
+        for name in ('a.jar', 'a.msi', 'a.pptm', 'a.html', 'a.svg'):
+            with self.subTest(name=name):
+                raw = f'Subject: Test\nContent-Disposition: attachment; filename="{name}"\n\nx'.encode()
+                self.assertIn('ATTACHMENT_RISK', self.rules(analyze(raw)))
+
+
 if __name__ == '__main__':
     unittest.main()

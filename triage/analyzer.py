@@ -11,7 +11,9 @@ import re
 
 MAX_BYTES = 2 * 1024 * 1024
 URL_RE = re.compile(r'https?://[^\s<>"\x27]+', re.I)
-RISKY_EXTENSIONS = {'.exe', '.scr', '.js', '.vbs', '.hta', '.bat', '.cmd', '.ps1', '.lnk', '.iso', '.img', '.docm', '.xlsm'}
+RISKY_EXTENSIONS = {'.exe', '.com', '.scr', '.pif', '.msi', '.jar', '.js', '.jse', '.vbs', '.vbe', '.wsf', '.hta', '.bat', '.cmd', '.ps1', '.lnk', '.chm', '.iso', '.img', '.docm', '.xlsm', '.pptm', '.html', '.htm', '.svg'}
+# Link text such as "www.bank.example" or "bank.com". File names such as "report.pdf" do not match.
+BARE_HOST_RE = re.compile(r'(?:www\.[\w.-]+|(?:[\w-]+\.)+(?:com|net|org|edu|gov|io|co|info|biz|au|uk|nz|ca|us|eu))(?:/\S*)?', re.I)
 # Boundaries that separate words when HTML is flattened. Inline tags such as <b> do not.
 SEPARATORS = {'a', 'address', 'article', 'blockquote', 'br', 'center', 'div', 'dd', 'dl', 'dt', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'ol', 'option', 'p', 'pre', 'section', 'table', 'td', 'th', 'title', 'tr', 'ul'}
 
@@ -32,6 +34,12 @@ def hostname(value):
         return host.encode('idna').decode('ascii')
     except UnicodeError:
         return '.'.join(label if label.isascii() else 'xn--' + label.encode('punycode').decode('ascii') for label in host.split('.'))
+
+
+def same_site(first, second):
+    """Whether the hosts are equal, or one is a subdomain of the other."""
+    first, second = first.removeprefix('www.'), second.removeprefix('www.')
+    return first == second or first.endswith('.' + second) or second.endswith('.' + first)
 
 
 def trim_url(value):
@@ -143,6 +151,8 @@ def analyze(raw):
     urls = sorted(set([trim_url(u) for u in URL_RE.findall(body)] + [href for href, _ in links if href.lower().startswith(('http://', 'https://'))]))
     for href, label in links:
         if URL_RE.match(label.strip()) and hostname(href) and hostname(label.strip()) != hostname(href):
+            add('LINK_MISMATCH', 25, 'Visible link and destination hosts differ', f'{defang(label.strip())} → {defang(href)}')
+        elif BARE_HOST_RE.fullmatch(label.strip()) and hostname(href) and not same_site(hostname('https://' + label.strip()), hostname(href)):
             add('LINK_MISMATCH', 25, 'Visible link and destination hosts differ', f'{defang(label.strip())} → {defang(href)}')
     for url in urls:
         host = hostname(url)
