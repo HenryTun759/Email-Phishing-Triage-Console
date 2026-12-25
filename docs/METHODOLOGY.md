@@ -7,14 +7,14 @@ The engine calculates `min(100, sum(points for unique matched rules))`. Each rul
 | LINK_MISMATCH | 25 | An anchor displays an HTTP(S) URL with a different destination hostname |
 | ATTACHMENT_RISK | 25 | Filename ends with a configured active/executable extension |
 | AUTH_DMARC | 20 | Header reports DMARC fail, softfail or permerror |
-| REPLY_TO | 15 | Exact sender and Reply-To domains differ |
+| REPLY_TO | 15 | Any Reply-To domain differs from the exact sender domain |
 | DOUBLE_EXTENSION | 15 | Filename uses a document/image extension followed by another extension |
 | IP_URL | 15 | URL host is an IPv4 or IPv6 literal |
 | URL_USERINFO | 15 | URL contains a username section before the host |
 | CREDENTIALS | 15 | Credential-related text appears with a URL |
 | AUTH_SPF / AUTH_DKIM | 10 each | Header reports fail, softfail or permerror |
 | URGENCY | 10 | Configured urgency/account-pressure terms appear |
-| PUNYCODE | 10 | Host contains an `xn--` label |
+| PUNYCODE | 10 | Host contains an `xn--` label, or non-ASCII characters that convert to one |
 | MALFORMED_URL | 5 | URL parsing rejects a candidate |
 | PARSER_DEFECT | 0 | MIME parser reports a recoverable anomaly |
 

@@ -110,7 +110,7 @@ async function saveCase(advance = false) {
     if (!currentCase) {
       if (!result) throw new Error('Analyze an email first, then assign it to a case.');
       const bytes = uploaded ? new Uint8Array(uploaded) : new TextEncoder().encode($('raw-email').value);
-      path = '/api/cases'; data = {email_base64:base64Bytes(bytes), alert_id:$('alert-reference').value, assignee:$('case-owner').value};
+      path = '/api/cases'; data = {email_base64:base64Bytes(bytes), alert_id:$('alert-reference').value, assignee:$('case-owner').value, disposition:$('disposition').value, notes:$('notes').value};
     } else {
       path = `/api/cases/${currentCase.id}`;
       data = {revision:currentCase.revision, action:advance ? (currentCase.stage === 5 ? 'complete' : 'advance') : 'save', fields:caseFields()};

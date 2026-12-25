@@ -1,7 +1,7 @@
 """Offline, explainable email triage. Never retrieves indicators or runs attachments."""
 from email import policy
 from email.parser import BytesParser
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from hashlib import sha256
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -12,17 +12,37 @@ import re
 MAX_BYTES = 2 * 1024 * 1024
 URL_RE = re.compile(r'https?://[^\s<>"\x27]+', re.I)
 RISKY_EXTENSIONS = {'.exe', '.scr', '.js', '.vbs', '.hta', '.bat', '.cmd', '.ps1', '.lnk', '.iso', '.img', '.docm', '.xlsm'}
+# Boundaries that separate words when HTML is flattened. Inline tags such as <b> do not.
+SEPARATORS = {'a', 'address', 'article', 'blockquote', 'br', 'center', 'div', 'dd', 'dl', 'dt', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'ol', 'option', 'p', 'pre', 'section', 'table', 'td', 'th', 'title', 'tr', 'ul'}
 
 
 def defang(value):
-    return re.sub(r'^http', 'hxxp', str(value), flags=re.I).replace('.', '[.]').replace('@', '[@]')
+    return re.sub(r'http(?=s?://)', 'hxxp', str(value), flags=re.I).replace('.', '[.]').replace('@', '[@]')
 
 
 def hostname(value):
     try:
-        return (urlsplit(value).hostname or '').lower().rstrip('.')
+        host = (urlsplit(value).hostname or '').lower().rstrip('.')
     except ValueError:
         return ''
+    if host.isascii():
+        return host
+    # Show internationalized names in the ASCII form used by DNS, so lookalikes are visible.
+    try:
+        return host.encode('idna').decode('ascii')
+    except UnicodeError:
+        return '.'.join(label if label.isascii() else 'xn--' + label.encode('punycode').decode('ascii') for label in host.split('.'))
+
+
+def trim_url(value):
+    """Remove sentence punctuation and unmatched closing brackets from a URL found in text."""
+    extra = {')': value.count(')') - value.count('('), ']': value.count(']') - value.count('[')}
+    end = len(value)
+    while end and (value[end - 1] in '.,;:!?' or extra.get(value[end - 1], 0) > 0):
+        if value[end - 1] in extra:
+            extra[value[end - 1]] -= 1
+        end -= 1
+    return value[:end]
 
 
 def domain(address):
@@ -37,13 +57,23 @@ class HTMLText(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in ('script', 'style'):
             self.hidden += 1
+        if tag in SEPARATORS:
+            self.text.append(' ')
         if tag == 'a':
-            self.active = [dict(attrs).get('href', ''), '']
+            self.finish_link()  # Browsers end an open link when another one starts.
+            # A bare href attribute has the value None. Browsers ignore this whitespace.
+            self.active = [re.sub(r'[\t\r\n]', '', dict(attrs).get('href') or '').strip(), '']
 
     def handle_endtag(self, tag):
         if tag in ('script', 'style'):
             self.hidden = max(0, self.hidden - 1)
-        if tag == 'a' and self.active:
+        if tag in SEPARATORS:
+            self.text.append(' ')
+        if tag == 'a':
+            self.finish_link()
+
+    def finish_link(self):
+        if self.active:
             self.links.append(self.active)
             self.active = None
 
@@ -59,7 +89,10 @@ def analyze(raw):
         raise ValueError('Provide a non-empty RFC 5322 email or .eml file.')
     if len(raw) > MAX_BYTES:
         raise ValueError('Email exceeds the 2 MiB limit.')
-    message = BytesParser(policy=policy.default).parsebytes(raw)
+    # A byte-order mark or leading blank lines would otherwise hide every header.
+    # The evidence hash below still covers the original bytes.
+    source = re.sub(rb'\A(?:[ \t]*\r?\n)+', b'', raw.removeprefix(b'\xef\xbb\xbf'))
+    message = BytesParser(policy=policy.default).parsebytes(source)
     if not any(message.get(key) for key in ('From', 'To', 'Subject', 'Date')):
         raise ValueError('No recognizable email headers found. Include From, To, or Subject.')
     findings, bodies, links, attachments, defects = [], [], [], [], []
@@ -81,9 +114,9 @@ def analyze(raw):
         if name or part.get_content_disposition() == 'attachment':
             payload = part.get_payload(decode=True) or b''
             attachments.append({'name': name or '(unnamed)', 'type': part.get_content_type(), 'bytes': len(payload), 'sha256': sha256(payload).hexdigest() if not part.is_multipart() else None})
-            if name and any(name.lower().endswith(ext) for ext in RISKY_EXTENSIONS):
+            if name and any(name.lower().rstrip('. ').endswith(ext) for ext in RISKY_EXTENSIONS):
                 add('ATTACHMENT_RISK', 25, 'Potentially executable or active attachment', name)
-            if name and re.search(r'\.(?:pdf|docx?|xlsx?|jpg|png)\.[^.]+$', name, re.I):
+            if name and re.search(r'\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png)\.[^.]+$', name, re.I):
                 add('DOUBLE_EXTENSION', 15, 'Attachment uses a double extension', name)
             continue
         if part.is_multipart():
@@ -92,18 +125,22 @@ def analyze(raw):
             payload = part.get_payload(decode=True) or b''
             try:
                 body = payload.decode(part.get_content_charset() or 'utf-8', errors='replace')
-            except LookupError:
+            except (LookupError, ValueError):  # Unknown or unusable charset label.
                 body = payload.decode('utf-8', errors='replace')
             if part.get_content_type() == 'text/html':
                 parser = HTMLText()
-                parser.feed(body)
-                bodies.append(' '.join(parser.text))
+                try:
+                    parser.feed(body)
+                    parser.close()  # Flush text that is buffered at the end of the document.
+                except AssertionError:  # Some Python versions reject malformed declarations.
+                    defects.append('MalformedHTMLDefect')
+                parser.finish_link()
+                bodies.append(''.join(parser.text))
                 links.extend(parser.links)
             else:
                 bodies.append(body)
     body = '\n\n'.join(bodies)
-    urls = sorted(set(URL_RE.findall(body) + [href for href, _ in links if href.lower().startswith(('http://', 'https://'))]))
-    urls = [u.rstrip('.,);') for u in urls]
+    urls = sorted(set([trim_url(u) for u in URL_RE.findall(body)] + [href for href, _ in links if href.lower().startswith(('http://', 'https://'))]))
     for href, label in links:
         if URL_RE.match(label.strip()) and hostname(href) and hostname(label.strip()) != hostname(href):
             add('LINK_MISMATCH', 25, 'Visible link and destination hosts differ', f'{defang(label.strip())} → {defang(href)}')
@@ -123,10 +160,12 @@ def analyze(raw):
             add('MALFORMED_URL', 5, 'Malformed URL', defang(url))
     sender = str(message.get('From', ''))
     reply = str(message.get('Reply-To', ''))
-    if reply and domain(sender) and domain(reply) and domain(sender) != domain(reply):
-        add('REPLY_TO', 15, 'Reply-To domain differs from sender', f'{defang(domain(sender))} → {defang(domain(reply))}')
+    reply_domains = sorted({domain(address) for _, address in getaddresses([reply])} - {''})
+    different = [value for value in reply_domains if value != domain(sender)]
+    if domain(sender) and different:
+        add('REPLY_TO', 15, 'Reply-To domain differs from sender', f'{defang(domain(sender))} → {defang(", ".join(different))}')
     auth_headers = [str(x) for x in message.get_all('Authentication-Results', [])]
-    auth = {key: sorted(set(re.findall(r'\b' + key + r'\s*=\s*([a-z]+)', '\n'.join(auth_headers), re.I))) for key in ('spf', 'dkim', 'dmarc')}
+    auth = {key: sorted(set(re.findall(r'(?<![\w.-])' + key + r'\s*=\s*([a-z]+)', '\n'.join(auth_headers), re.I))) for key in ('spf', 'dkim', 'dmarc')}
     auth = {key: [value.lower() for value in values] for key, values in auth.items()}
     for key, points in [('spf', 10), ('dkim', 10), ('dmarc', 20)]:
         if any(value in ('fail', 'softfail', 'permerror') for value in auth[key]):
@@ -151,7 +190,7 @@ def analyze(raw):
         'received': [str(v) for v in message.get_all('Received', [])],
         'authentication': auth, 'authentication_headers': auth_headers,
         'score': score, 'risk': level, 'findings': findings,
-        'urls': [{'value': defang(u), 'host': defang(hostname(u))} for u in sorted(set(urls))],
+        'urls': [{'value': defang(u), 'host': defang(hostname(u))} for u in urls],
         'attachments': attachments, 'body_preview': defang(body[:18000]),
         'limitations': ['Heuristic score is a review priority, not a probability or verdict.', 'Authentication-Results are untrusted claims until validated against a trusted receiving gateway.', 'No DNS, reputation, sandbox, antivirus, or live SPF/DKIM/DMARC checks are performed.', 'Low risk does not mean safe. Subdomain relationships and brand ownership are not verified.'],
         'next_steps': ['Validate sender and authentication using trusted mail-gateway logs.', 'Review indicators in approved security tooling; do not open email links or attachments.', 'Check recipient exposure and related messages, then record your disposition.', 'Escalate suspected compromise under your incident-response procedure.']

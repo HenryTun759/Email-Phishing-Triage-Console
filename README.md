@@ -127,7 +127,7 @@ The browser test covers sample analysis, tabs, notes, report downloads, file upl
 - Exact hostname/domain comparisons can flag legitimate third-party services and subdomains. Brand ownership and public-suffix relationships are not resolved.
 - Only HTTP(S) text and HTML anchor URLs are extracted. QR codes, images, obfuscation, archives and attachment contents are not analyzed. Encrypted emails are not decrypted.
 - Attached multipart/email containers are listed but not recursively investigated or hashed as decoded files. Analyze those separately in approved tooling.
-- Quick-analysis notes are temporary. Explicitly saved cases persist in `data/cases.sqlite3`, including extracted metadata, body preview and notes. Original email bytes and attachment payloads are not stored. Treat the database and exported reports as sensitive.
+- Quick-analysis notes are temporary until you save a case, which carries them into its report. Explicitly saved cases persist in `data/cases.sqlite3`, including extracted metadata, body preview and notes. Original email bytes and attachment payloads are not stored. Treat the database and exported reports as sensitive.
 - This is a local single-user tool with a small HTTP server, not a hardened hosted service. Read [SECURITY.md](SECURITY.md).
 
 ## Portfolio discussion

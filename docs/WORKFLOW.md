@@ -37,7 +37,7 @@ All endpoints retain loopback Host checks, request limits and browser-origin res
 | POST | `/api/cases/{id}` | Save, advance or complete with revision check |
 | GET | `/api/cases/{id}/related` | View current local correlation matches |
 
-Create request: `email_base64` (base64 original bytes), `alert_id`, `assignee`. Email limit is 2 MiB; the JSON transport limit is 3 MiB. Analysis is computed on the server, not accepted from client-supplied findings.
+Create request: `email_base64` (base64 original bytes), `alert_id`, `assignee`, and optional `disposition` and `notes` to carry quick-analysis notes into the case. Email limit is 2 MiB; the JSON transport limit is 3 MiB. Analysis is computed on the server, not accepted from client-supplied findings.
 
 Update example for stage 2:
 
