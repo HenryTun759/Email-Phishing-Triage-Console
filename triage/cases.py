@@ -1,4 +1,5 @@
 """Local case records and the diagram's five-stage investigation workflow."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
@@ -44,8 +45,15 @@ class CaseStore:
             db.execute('CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated TEXT NOT NULL, document TEXT NOT NULL)')
         self.path.chmod(0o600)
 
+    @contextmanager
     def connect(self):
-        return sqlite3.connect(self.path, timeout=5)
+        # sqlite3's own context manager commits or rolls back, but does not close.
+        db = sqlite3.connect(self.path, timeout=5)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def get(self, case_id):
         with self.connect() as db:
@@ -76,7 +84,8 @@ class CaseStore:
             'sender_review': {'status': 'Pending', 'source': '', 'notes': ''},
             'attachment_review': {'status': 'Pending', 'notes': ''},
             'related_review': {'reviewed': False, 'notes': '', 'references': '', 'matches': [], 'checked_at': None},
-            'report': {'disposition': 'Needs investigation', 'notes': ''},
+            'report': {'disposition': choice(data.get('disposition', 'Needs investigation'), DISPOSITIONS, 'disposition'),
+                       'notes': text(data.get('notes', ''), 'Case report')},
             'history': [{'at': timestamp, 'actor': text(data.get('assignee', ''), 'Assigned analyst', 120, True), 'action': 'Assigned alert', 'stage': 1}]
         }
         with self.connect() as db:

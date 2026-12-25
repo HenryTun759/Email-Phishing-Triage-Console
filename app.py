@@ -15,6 +15,16 @@ CASE_ROUTE = re.compile(r'^/api/cases/(CASE-[A-F0-9]{16})(/related)?$')
 SAMPLES = {'credential': 'credential-phishing.eml', 'invoice': 'invoice-attachment.eml', 'routine': 'routine-update.eml'}
 
 
+def analyze_untrusted(raw):
+    """Report any parser failure to the analyst instead of dropping the connection."""
+    try:
+        return analyze(raw)
+    except ValueError:
+        raise
+    except Exception as error:
+        raise ValueError('Unable to parse this email. Check its headers and MIME structure.') from error
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -50,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
             name, kind = ASSETS[self.path]
             return self.reply(200, (ROOT / 'web' / name).read_bytes(), kind)
         if self.path.startswith('/api/sample/') and self.path.rsplit('/', 1)[-1] in SAMPLES:
-            return self.reply(200, {'email': (ROOT / 'samples' / SAMPLES[self.path.rsplit('/', 1)[-1]]).read_text()})
+            return self.reply(200, {'email': (ROOT / 'samples' / SAMPLES[self.path.rsplit('/', 1)[-1]]).read_text(encoding='utf-8')})
         if self.path == '/api/cases':
             return self.reply(200, {'cases': self.cases.list()})
         match = CASE_ROUTE.fullmatch(self.path)
@@ -84,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != length:
                 raise ValueError('Incomplete request.')
             if not is_case:
-                return self.reply(200, analyze(raw))
+                return self.reply(200, analyze_untrusted(raw))
             data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError('Send a JSON object.')
@@ -93,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(encoded, str):
                     raise ValueError('Provide the original email bytes.')
                 email = base64.b64decode(encoded, validate=True)
-                return self.reply(201, self.cases.create(analyze(email), data))
+                return self.reply(201, self.cases.create(analyze_untrusted(email), data))
             return self.reply(200, self.cases.update(match[1], data))
         except Conflict as error:
             return self.reply(409, {'error': str(error)})
@@ -106,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    print('Email Phishing Triage Console → http://127.0.0.1:8765  (Ctrl+C to stop)')
+    print('Email Phishing Triage Console -> http://127.0.0.1:8765  (Ctrl+C to stop)')
     server = ThreadingHTTPServer(('127.0.0.1', 8765), Handler)
     server.case_store = CaseStore(ROOT / 'data' / 'cases.sqlite3')
     try:

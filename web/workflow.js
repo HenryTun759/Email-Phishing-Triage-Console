@@ -31,12 +31,15 @@ function renderWorkflow() {
     if (index + 1 === stage) node.setAttribute('aria-current', 'step');
     node.append(el('span', node.dataset.state === 'done' ? '✓' : String(index + 1), 'stage-number'), el('span', name)); steps.append(node);
   });
-  const form = $('workflow-form'); form.replaceChildren();
+  const form = $('workflow-form');
+  // Keep what was typed for a new case when the email is analyzed or replaced.
+  const typed = !record && form.dataset.newCase ? {alert:$('alert-reference').value, owner:$('case-owner').value} : {alert:'', owner:''};
+  form.dataset.newCase = record ? '' : 'yes'; form.replaceChildren();
   if (record) form.append(el('p', `${record.id} · Alert ${record.alert_id} · Assigned to ${record.assignee} · ${record.status}`, 'case-meta'));
   if (completed) {
     form.append(el('h3', 'Case complete'), el('p', 'All five stages are documented. The saved case is read-only and ready to export.'));
   } else if (stage === 1) {
-    form.append(group(field('alert-reference', 'ALERT REFERENCE', record ? record.alert_id : ''), field('case-owner', 'ASSIGNED ANALYST', record ? record.assignee : '')));
+    form.append(group(field('alert-reference', 'ALERT REFERENCE', record ? record.alert_id : typed.alert), field('case-owner', 'ASSIGNED ANALYST', record ? record.assignee : typed.owner)));
     form.append(el('p', record ? 'Confirm ownership, then continue to initial triage.' : 'Analyze an email below, enter an alert reference and analyst, then save the assigned case.', 'hint'));
   } else if (stage === 2) {
     form.append(group(field('triage-priority', 'ANALYST PRIORITY', record.triage.priority, ['Low', 'Medium', 'High', 'Critical']), field('triage-category', 'ALERT CATEGORY', record.triage.category, ['Unclassified', 'Credential phishing', 'Suspicious attachment', 'Business email compromise', 'Spam', 'Other'])));
@@ -110,7 +113,7 @@ async function saveCase(advance = false) {
     if (!currentCase) {
       if (!result) throw new Error('Analyze an email first, then assign it to a case.');
       const bytes = uploaded ? new Uint8Array(uploaded) : new TextEncoder().encode($('raw-email').value);
-      path = '/api/cases'; data = {email_base64:base64Bytes(bytes), alert_id:$('alert-reference').value, assignee:$('case-owner').value};
+      path = '/api/cases'; data = {email_base64:base64Bytes(bytes), alert_id:$('alert-reference').value, assignee:$('case-owner').value, disposition:$('disposition').value, notes:$('notes').value};
     } else {
       path = `/api/cases/${currentCase.id}`;
       data = {revision:currentCase.revision, action:advance ? (currentCase.stage === 5 ? 'complete' : 'advance') : 'save', fields:caseFields()};

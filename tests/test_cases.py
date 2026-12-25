@@ -40,6 +40,12 @@ class CaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'read-only'):
             self.change(notes='overwrite')
 
+    def test_quick_notes_are_carried_into_the_case(self):
+        case = self.store.create(analyze(RAW), {'alert_id': 'A', 'assignee': 'Analyst', 'disposition': 'Suspicious — monitor', 'notes': 'Early note'})
+        self.assertEqual(case['report'], {'disposition': 'Suspicious — monitor', 'notes': 'Early note'})
+        with self.assertRaises(ValueError):
+            self.store.create(analyze(RAW), {'alert_id': 'A', 'assignee': 'Analyst', 'disposition': 'Invented'})
+
     def test_assignment_required(self):
         with self.assertRaises(ValueError):
             self.store.create(analyze(RAW), {'alert_id':'', 'assignee':'Analyst'})
